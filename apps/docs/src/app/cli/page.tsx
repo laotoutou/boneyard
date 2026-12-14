@@ -5,6 +5,7 @@ const tocItems = [
   { id: "build-command", label: "Build command" },
   { id: "flags", label: "Flags" },
   { id: "examples", label: "Examples" },
+  { id: "hosted-chrome", label: "Hosted Chrome" },
   { id: "vite-plugin", label: "Vite plugin" },
   { id: "watch-mode", label: "Watch mode" },
   { id: "incremental-builds", label: "Incremental builds" },
@@ -142,6 +143,24 @@ npx boneyard-js build --cdp 9222
 <span class="text-stone-500"># endpoint lives in &lt;user-data-dir&gt;/DevToolsActivePort</span>
 npx boneyard-js build --cdp ws://127.0.0.1:9222/devtools/browser/&lt;uuid&gt;`} />
         </div>
+      </section>
+
+      <section>
+        <div className="section-divider" id="hosted-chrome">
+          <span>Hosted Chrome</span>
+        </div>
+        <p className="text-[14px] text-[#78716c] leading-relaxed mt-4 mb-4">
+          Set <code>BONEYARD_CDP_URL</code> in your shell or CI secret store to the complete browser
+          WebSocket URL from your provider. For example, copy the CDP URL from your Chrome instance in{" "}
+          <a href="https://cloudbrowser.tv/docs/connections" className="underline">Cloudbrowser</a>.
+          Use an application URL that the hosted browser can reach.
+        </p>
+        <CodeBlock language="bash" code="npx boneyard-js build https://app.example.com/dashboard --breakpoints 768" />
+        <p className="text-[14px] text-[#78716c] leading-relaxed mt-4 mb-4">
+          The capture writes <code>.bones.json</code> files locally. Boneyard closes its
+          capture tab and disconnects. Use your provider to stop a browser you no longer need.
+          An explicit <code>--cdp</code> value takes precedence over the environment variable.
+        </p>
       </section>
 
       {/* Vite plugin */}

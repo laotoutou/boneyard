@@ -191,6 +191,14 @@ if (envFilePath) {
   loadEnvFile(resolve(process.cwd(), envFilePath))
 }
 
+if (!nativeMode && !cdpEndpoint && process.env.BONEYARD_CDP_URL) {
+  cdpEndpoint = resolveCdpEndpoint(process.env.BONEYARD_CDP_URL)
+  if (!cdpEndpoint) {
+    console.error('  boneyard: BONEYARD_CDP_URL must be a port or CDP endpoint URL')
+    process.exit(1)
+  }
+}
+
 if (config.resolveEnvVars && config.auth) {
   if (config.auth.cookies) {
     config.auth.cookies = config.auth.cookies.map(c => {
@@ -402,22 +410,22 @@ console.log(`  \x1b[2m${'─'.repeat(50)}\x1b[0m`)
 console.log(`  \x1b[2mbreakpoints\x1b[0m  ${breakpoints.join(', ')}px`)
 console.log(`  \x1b[2moutput\x1b[0m       ${outDir}`)
 if (watchMode) console.log(`  \x1b[2mwatch\x1b[0m        on`)
-if (cdpEndpoint) console.log(`  \x1b[2mcdp\x1b[0m          ${cdpEndpoint}`)
+if (cdpEndpoint) console.log(`  \x1b[2mcdp\x1b[0m          existing Chrome`)
 console.log('')
 
 let browser
-let cdpContext = null
+let borrowedContext = null
 if (cdpEndpoint) {
   try {
     browser = await chromium.connectOverCDP(cdpEndpoint)
     // Reuse the existing browser context so cookies and auth state from
     // the user's Chrome session carry over. `--cdp` documents this as
     // "reuses cookies, auth, state" — a fresh context breaks that promise.
-    cdpContext = browser.contexts()[0] ?? await browser.newContext()
-    console.log(`  \x1b[2mConnected to Chrome at ${cdpEndpoint}\x1b[0m\n`)
+    borrowedContext = browser.contexts()[0] ?? null
+    console.log(`  \x1b[2mConnected to existing Chrome\x1b[0m\n`)
   } catch (e) {
     console.error(
-      `\nboneyard: could not connect to Chrome at ${cdpEndpoint}.\n\n` +
+      '\nboneyard: could not connect to Chrome using the supplied CDP endpoint.\n\n' +
       'For a port, Chrome must be launched with a debug port AND a non-default\n' +
       'profile (Chrome 136+ ignores --remote-debugging-port on the default profile):\n' +
       '  google-chrome --remote-debugging-port=9222 --user-data-dir=/tmp/chrome-debug\n' +
@@ -427,7 +435,8 @@ if (cdpEndpoint) {
       'To attach to your normal running Chrome instead (Chrome 144+), enable\n' +
       'chrome://inspect/#remote-debugging → "Allow remote debugging", then pass the\n' +
       'WebSocket endpoint from <user-data-dir>/DevToolsActivePort:\n' +
-      '  --cdp ws://127.0.0.1:<port>/devtools/browser/<uuid>\n'
+      '  --cdp ws://127.0.0.1:<port>/devtools/browser/<uuid>\n\n' +
+      'For a hosted browser, check that it is running and that BONEYARD_CDP_URL contains the complete endpoint.\n'
     )
     process.exit(1)
   }
@@ -454,8 +463,17 @@ if (cdpEndpoint) {
 // --experimental-https) don't get rejected at navigation time. #80.
 // CDP mode reuses the user's Chrome context — their existing cert
 // handling applies there and we don't override it.
-const browserContext = cdpContext ?? await browser.newContext({ ignoreHTTPSErrors: true })
+const browserContext = borrowedContext ?? await browser.newContext(cdpEndpoint ? {} : { ignoreHTTPSErrors: true })
 const page = await browserContext.newPage()
+
+async function closeCapture() {
+  try {
+    if (borrowedContext) await page.close()
+    else if (cdpEndpoint) await browserContext.close()
+  } finally {
+    await browser.close()
+  }
+}
 
 // Apply auth if configured (config file or --cookie CLI flag)
 if (config._cliCookies?.length) {
@@ -955,10 +973,7 @@ for (const pageUrl of toVisit) {
   await capturePage(pageUrl)
 }
 
-if (!watchMode) {
-  if (cdpContext) await cdpContext.close()
-  await browser.close()
-}
+if (!watchMode) await closeCapture()
 
 // ── Write files ───────────────────────────────────────────────────────────────
 
@@ -1243,8 +1258,7 @@ if (watchMode && !nativeMode) {
   // Graceful shutdown
   process.on('SIGINT', async () => {
     if (debounceTimer) clearTimeout(debounceTimer)
-    if (cdpContext) await cdpContext.close()
-    await browser.close()
+    await closeCapture()
     console.log('\n  \x1b[2mWatch stopped.\x1b[0m\n')
     process.exit(0)
   })
@@ -1514,7 +1528,8 @@ function printHelp() {
                          Launch Chrome with: --remote-debugging-port=<port>
                          --user-data-dir=<dir> (required on Chrome 136+), or
                          pass the ws://.../devtools/browser/<uuid> endpoint
-                         from the chrome://inspect remote-debugging toggle
+                         from the chrome://inspect remote-debugging toggle.
+                         Set BONEYARD_CDP_URL for a hosted WebSocket URL.
     --native             React Native mode — captures bones from a running
                          native app on device/simulator (no browser needed).
                          Registry imports from boneyard-js/native.
